@@ -42,6 +42,7 @@ import json
 import math
 import mimetypes
 import os
+import secrets
 import sys
 import time
 import urllib.error
@@ -431,7 +432,7 @@ def create_site(client, files, slug):
     body = {"files": files}
     if slug:
         body["slug"] = slug
-    key = {"Idempotency-Key": str(uuid.uuid4())}
+    key = {"Idempotency-Key": str(uuid.uuid4()), "X-Idempotency-Secret": secrets.token_urlsafe(32)}
     return client.call("POST", "/v1/sites", body, extra=key, retries=2)
 
 

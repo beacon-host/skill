@@ -35,7 +35,7 @@
       "Publish this folder to beacon.host and give me the link",
       "Deploy this Hono app as a beacon.host worker"
     ],
-    "brandColor": "#09090B",
+    "brandColor": "#FF6328",
     "logo": "./assets/logo.svg"
   }
 }

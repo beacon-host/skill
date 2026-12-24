@@ -6,6 +6,7 @@ What it hosts:
 
 - HTML reports, dashboards and mini apps, plus whole static sites, PDFs and images, at `https://<slug>.beacon.host`
 - APIs and webhook receivers as Cloudflare Workers at `https://<slug>.worker.beacon.host` (free account, no Cloudflare account)
+- SQL databases (Cloudflare D1) for those workers, with Beacon Plus at $4 a month, your first month $1 (https://beacon.host/pricing)
 
 What your agent returns:
 
@@ -94,7 +95,7 @@ beacon deploy --pretty
 | `.codex-plugin/plugin.json` | Codex plugin |
 | `.cursor-plugin/plugin.json` | Cursor plugin |
 | `gemini-extension.json` | Gemini CLI extension. The skill is discovered from `skills/` |
-| `assets/logo.svg` | Logo |
+| `assets/logo.svg`, `assets/logo-512.png`, `assets/logo-400.png` | Logo, as SVG and as 512 and 400 px PNGs |
 
 ## Privacy and data
 

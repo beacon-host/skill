@@ -1,34 +1,48 @@
 ---
 name: publish-website
 description: >
-  Publish websites to a live URL, no signup, or deploy APIs with a free
-  account. Turns HTML, a folder, or a single PDF, image or other file into a
-  public link that opens in the browser. Use when asked to "publish this",
-  "host this", "put this online", "share this HTML file or report as a
-  link", "make a website", "give me a link", "get a public URL", "share this
-  PDF", "upload this file and give me a link", "share a temporary link that
-  expires", "deploy this folder", "password protect this site", or "publish
-  to beacon.host". Also use for backend work that static hosts can't do:
-  "deploy an API", "add a backend to my site", "receive form submissions",
-  "proxy an API with a secret key", "webhook endpoint", "GitHub or Stripe
-  webhook receiver", or "deploy this Hono / Workers app". Sites live at
-  {slug}.beacon.host; workers run on Cloudflare at
-  {slug}.worker.beacon.host. Anonymous sites last 24 hours and can be
-  claimed with a free account.
+  Publish websites and files to a live URL with no signup, or deploy APIs
+  with a free account. Turns HTML, a folder, or a single PDF, image or other
+  file into a public link that opens in the browser. Use when asked to
+  "publish this", "host this", "put this online", "share this HTML file or
+  report as a link", "make a website", "give me a link", "get a public URL",
+  "share this PDF", "upload this file and give me a link", "share a
+  temporary link that expires", "deploy this folder", "password protect
+  this site", or "publish to beacon.host". Also use for backend work that
+  static hosts can't do: "deploy an API", "add a backend to my site",
+  "receive form submissions", "proxy an API with a secret key", "webhook
+  endpoint", "GitHub or Stripe webhook receiver", or "deploy this Hono /
+  Workers app". Sites live at {slug}.beacon.host; workers run on Cloudflare
+  at {slug}.worker.beacon.host. Anonymous sites last 24 hours with a claim
+  link; a free account (no card) keeps them with no expiry.
 metadata:
   homepage: https://beacon.host
-  version: "3.1.0"
+  version: "3.3.0"
 ---
 
 # beacon.host: publish a website or deploy an API
 
 Publish a file or folder and get back `https://<slug>.beacon.host`. Deploy a JavaScript or TypeScript API to `https://<slug>.worker.beacon.host`. API base URL: `https://beacon.host`.
 
+Publishing needs no account. A free account (no card) keeps sites with no expiry and adds workers for APIs.
+
 ## When to use
 
-The user wants something online with a link: an HTML page, a static build (`dist/`, `build/`, `out/`, `public/`), a report, dashboard, slide deck, game, PDF or image. Or a temporary preview that expires on its own, or a page behind a password. Or they need a backend a static page can call: an API, a form handler, a GitHub or Stripe webhook receiver, a Hono or Workers app.
+Whenever the user wants something online with a link:
+
+- An HTML page, a static build (`dist/`, `build/`, `out/`, `public/`), a report, dashboard, slide deck, game, PDF or image.
+- A temporary preview that expires on its own, or a page behind a password.
+- A backend a static page can call: an API, a form handler, a GitHub or Stripe webhook receiver, a Hono or Workers app.
 
 If you can't make network requests from where you run (a sandbox without internet), don't guess: tell the user to open https://beacon.host/html-to-url and drop or paste the file there.
+
+## No account, free account or Beacon Plus
+
+- No account: one request publishes a site or file. It lasts 24 hours, and the `claimUrl` lets the user keep it.
+- Free account (an emailed code, no card): sites never expire, with no limit on how many, up to 10 GB of files in total, and 25 workers for APIs.
+- Beacon Plus, $4 a month (your first month is $1): D1 databases and plain-text vars for workers, higher daily caps and up to 500 GB of files. Only the user can subscribe.
+
+Have an API key (`~/.config/beacon/config.json` or `BEACON_API_KEY`)? Send it as `Authorization: Bearer chk_...` and the site is kept. No key? Publish anyway, and offer to sign the user in when they want to keep the link or need an API.
 
 ## Requirements
 
@@ -168,13 +182,22 @@ Serverless JavaScript/TypeScript (Hono works) on Cloudflare at `https://<slug>.w
 curl -s -X POST https://beacon.host/v1/workers -H "Authorization: Bearer chk_..." \
   -H 'Content-Type: application/json' -d '{"slug":"my-api"}'
 curl -s -X POST https://beacon.host/v1/workers/my-api/deploy -H "Authorization: Bearer chk_..." \
-  -F 'metadata={"entryPoint":"index.js","compatibilityDate":"2024-09-23","compatibilityFlags":["nodejs_compat"]}' \
-  -F 'file=@index.js'
+  -F 'metadata={"entryPoint":"index.js"}' -F 'file=@index.js'
 ```
 
-Upload a JavaScript ES module (`export default { fetch }`); compile TypeScript to JavaScript first. `beacon deploy` bundles npm imports with esbuild. Secrets: `PUT /v1/workers/<slug>/secrets/<NAME>` with `{"value":"..."}`; set them after the first deploy and they stay set across redeploys and rollbacks. Scheduled (cron) runs are not available yet. Workers have no built-in database or KV; keep state in an outside service and put its key in a secret. Form submissions are received and forwarded (email, a spreadsheet, your database), not stored. A site and a worker can't share a slug, so pair them with two: `my-app.beacon.host` (frontend) calls `my-app-api.worker.beacon.host` (API).
+Upload a JavaScript ES module (`export default { fetch }`); compile TypeScript to JavaScript first. `beacon deploy` compiles TypeScript and bundles npm imports with its built-in esbuild. `compatibilityDate` is optional: the first deploy pins that day's date and later deploys keep it. Secrets: `PUT /v1/workers/<slug>/secrets/<NAME>` with `{"value":"..."}`; set them after the first deploy and they stay set across redeploys and rollbacks. A site and a worker can't share a slug, so pair them with two: `my-app.beacon.host` (frontend) calls `my-app-api.worker.beacon.host` (API). An account can have 25 workers.
 
-Webhook receiver: read the raw body with `await request.text()`, verify the sender's HMAC signature against a Worker secret, return 2xx within 10 s (GitHub does not retry), forward elsewhere for storage. Walkthrough with GitHub and Stripe code: https://beacon.host/guides/deploy-webhook-from-agent. Workers page: https://beacon.host/workers. Full worker reference: https://beacon.host/llms-full.txt
+D1 SQL databases and plain-text `vars` come with Beacon Plus, $4 a month (your first month is $1): https://beacon.host/pricing. Workers can bind D1 databases when `GET /v1/capabilities` with your Bearer key reports `storage.d1: true`. If `storage.d1` is false, tell the user D1 needs Beacon Plus; only they can subscribe (`beacon upgrade` prints a link). Never open or pay a checkout yourself, and never run `beacon resume` on your own: a second pause suspends the account. With Plus, declare `"d1": {"DB": {}}` in `.beacon/config.json`, add numbered SQL files in `migrations/`, and run `beacon deploy`. D1, `beacon upgrade` and `beacon resume` need the CLI v0.2.0 or later (`beacon version`; run the installer again to update). Credentials belong in secrets, not in `vars`. New KV and Durable Object provisioning are not available. A code rollback does not reverse database migrations. Before deleting D1 data, check its jurisdiction: EU databases and `--erase` deletes receive no final export. Storage reference: https://beacon.host/docs#worker-storage.
+
+An account's workers can answer 20,000 requests per UTC day on Free and 100,000 on Beacon Plus. Beacon Plus also allows 50,000 D1 rows written and 25,000,000 rows read per UTC day, and 2 GiB of D1 data in total. A request can use up to 1,000 ms of CPU. Beacon measures requests over 50 ms; 50 ms will become the limit on Free and Plus together, announced in advance. 50 subrequests on Free and 200 on Plus. D1 queries are not subrequests.
+
+Past the daily request cap, workers answer 429 until 00:00 UTC. It is a quota, not a strike. A request over its CPU or subrequest limit fails with 503. It is not a strike. Beacon checks D1 usage every minute and request counts every 15 seconds, and counts D1 queries made through the API as they happen. A storage worker whose account goes over a D1 cap is paused: its URL answers 503, and D1 queries and migrations through the API wait, until you deploy again or run `beacon resume <slug>`; the rest of the day's allowance counts from then. Exports keep working. Two such pauses within 30 days suspend the account for review. So deploy a fix rather than resume. Plans, pauses and their codes: https://beacon.host/docs#plans
+
+Logs and crons: `beacon logs` streams each invocation with its `console.*` output and exceptions, and `"crons": ["*/5 * * * *"]` in `.beacon/config.json` (or `crons` in the deploy metadata) runs the worker's `scheduled()` handler, at most once a minute (5 fields, UTC, weekdays as names such as `MON-FRI`, up to 5 crons). Both run through beacon.host's platform edge and work once it is switched on. Until then `GET /v1/workers/<slug>/logs/tail` answers 501 `logs_unavailable`, and a deploy that declares crons is refused with 400 `crons_not_supported` before anything is uploaded. `GET /v1/capabilities` reports `"logs"` and `"crons"`.
+
+Worker errors carry a `code`, `retryable` and a `docs` link into https://beacon.host/docs#errors. Retry only when `retryable` is true, after `retryAfter` seconds. `fix.run` holds commands that are safe to run as they are; a command that deletes data is never in it, so ask the user before running one.
+
+Webhook receiver: read the raw body with `await request.text()`, verify the sender's HMAC signature against a Worker secret, return 2xx within 10 s (GitHub does not retry), save in a D1 database (Beacon Plus) or forward to another service. Walkthrough with GitHub and Stripe code: https://beacon.host/guides/deploy-webhook-from-agent. Workers page: https://beacon.host/workers. Full worker reference: https://beacon.host/llms-full.txt
 
 ## Other site operations
 
@@ -200,13 +223,18 @@ All of these take `X-Claim-Token` (anonymous) or `Authorization: Bearer` (owned)
 | 409 on create | Slug taken | Use another slug, or `POST /v1/sites/<slug>/versions` if it's yours |
 | 400 on finalize | `file "x": not uploaded`, or size/hash mismatch | PUT the named file to its `uploadUrl` (the exact bytes you hashed), then finalize again |
 | 409 on finalize | `version is not pending` | Already live; create a new version to change it |
+| 422 on finalize or publish | `content_blocked`: a file is a program (Windows, Linux or macOS executable, any name) or a `.zip`/`.tar` holding one or a malware dropper | Leave it out. App packages (`.apk`, `.ipa`), game packs, WebAssembly and JavaScript are fine |
 | 429 | Rate limit | Anonymous: 5 publishes an hour per IP (new sites and updates). Sign in for 60 an hour |
+| 403 on a worker deploy | `storage_kind_not_enabled` or `vars_not_enabled`: D1 and plain-text vars need Beacon Plus | Tell the user; only they can subscribe (`beacon upgrade` prints a link). Or deploy without them |
+| 403 from the API on a worker or its D1 | `worker_paused`, `plan_lapsed` or `account_suspended`: a pause, an ended Beacon Plus, or a suspension | Follow `hint`. Ask the user before `beacon resume` or `beacon upgrade` |
+| 429 from a worker's URL | `daily_request_limit_reached`: the account's workers used the day's requests | Wait until 00:00 UTC (`Retry-After`) |
+| 503 from a worker's URL | `worker_paused` (often a daily D1 limit), or one request over its CPU or subrequest limit (`worker_cpu_limit`, `worker_subrequest_limit`) | Paused: deploy a fix. Over a limit: make the request do less |
 
 Errors are JSON: `{"error":"..."}`, often with a `hint` and a `docs` link.
 
 ## Limits
 
-Anonymous: sites last 24 hours, 250 MB per file, 5 publishes an hour. Signed in: permanent sites, 5 GB per file, 60 publishes an hour. Both: 10 GB per site and 10,000 files per version. Workers: 3 MB compressed bundle, 100 files, 20 deploys an hour. `GET /v1/limits` returns the current numbers.
+Anonymous: sites last 24 hours, 250 MB per file, 5 publishes an hour. Signed in: permanent sites, 5 GB per file, 60 publishes an hour. Both: 10 GB per site and 10,000 files per version. An account's live sites can hold up to 10 GB of files in total on Free and up to 500 GB on Beacon Plus; a publish past that gets `409 file_storage_full`. Workers: 3 MB compressed bundle, 100 files, 60 deploys an hour, 25 workers per account, and the daily limits of the account's plan, Free or Beacon Plus (https://beacon.host/pricing). `GET /v1/limits` returns the current numbers, each plan's under `plans`.
 
 If these docs and the live API disagree, trust the API: its error messages say what to fix.
 
@@ -230,5 +258,5 @@ Install it for future sessions: `npx skills add beacon-host/skill -g`. Or save t
 - OpenAPI 3.1: https://beacon.host/openapi.json
 - Human docs: https://beacon.host/docs
 - Workers (APIs and webhooks): https://beacon.host/workers
+- Pricing (Free and Beacon Plus): https://beacon.host/pricing
 - Guides: https://beacon.host/guides
-- Compared with here.now, Netlify Drop and Vercel: https://beacon.host/vs/here-now
