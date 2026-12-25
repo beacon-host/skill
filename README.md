@@ -15,12 +15,11 @@ Your site is live:
 
 https://quiet-river-42.beacon.host
 
-It will be deleted in 24 hours. Keep it online for free, no card needed:
+It stays up for 24 hours. Want to keep it, free? Tell me your email and Beacon sends you a link. Or open this private link (whoever opens it can take the page):
 https://beacon.host/claim/quiet-river-42#ctk_...
-(That second link is private: whoever opens it can take the page.)
 ```
 
-An anonymous site lasts 24 hours; the claim link keeps it, and signing in takes an emailed code, no password. How claiming works: https://beacon.host/guides/host-static-site-no-signup#claim-the-site-later
+An anonymous site lasts 24 hours; your email keeps it: tell your agent the address and click the link Beacon sends you. No password. How claiming works: https://beacon.host/guides/host-static-site-no-signup#claim-the-site-later
 
 No shell in your agent? Use the MCP server instead: `claude mcp add --transport http beacon https://beacon.host/mcp` (setup for other clients: https://beacon.host/mcp).
 
@@ -56,7 +55,7 @@ Cursor reads `.cursor-plugin/plugin.json` from this repo.
 
 ## MCP server
 
-beacon.host also runs a remote MCP server at `https://beacon.host/mcp` (Streamable HTTP, no OAuth) with `publish_site`, `get_site`, `get_site_stats`, `connect_domain`, `check_domain` and `get_docs` tools. The Gemini CLI extension connects to it automatically. In Claude Code:
+beacon.host also runs a remote MCP server at `https://beacon.host/mcp` (Streamable HTTP, no OAuth) with `publish_site`, `keep_page`, `get_site`, `get_site_stats`, `connect_domain`, `check_domain` and `get_docs` tools. The Gemini CLI extension connects to it automatically. In Claude Code:
 
 ```bash
 claude mcp add --transport http beacon https://beacon.host/mcp

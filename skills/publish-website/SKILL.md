@@ -15,7 +15,7 @@ description: >
   no expiry. For APIs, webhooks, crons and databases use beacon-workers.
 metadata:
   homepage: https://beacon.host
-  version: "4.1.0"
+  version: "4.2.0"
 ---
 
 # Publish a website or file with beacon.host
@@ -26,10 +26,10 @@ One request turns a file or folder into `https://<slug>.beacon.host`. No account
 
 ```bash
 # One file. An .html file becomes the page; a PDF or image opens in the browser.
-curl -sS https://beacon.host/v1/publish -H 'X-Beacon-Client: claude-code/2' -F file=@index.html
+curl -sS 'https://beacon.host/v1/publish?ref=skill' -H 'X-Beacon-Client: claude-code/2' -F file=@index.html
 
 # A folder (its contents, with index.html at the top)
-(cd dist && find . \( -name '.?*' ! -name .well-known -o -name node_modules \) -prune -o -type f ! -name '*.pem' ! -name '*.key' -print | zip -q - -@) | curl -sS https://beacon.host/v1/publish -H 'X-Beacon-Client: claude-code/2' -F 'archive=@-;filename=site.zip'
+(cd dist && find . \( -name '.?*' ! -name .well-known -o -name node_modules \) -prune -o -type f ! -name '*.pem' ! -name '*.key' -print | zip -q - -@) | curl -sS 'https://beacon.host/v1/publish?ref=skill' -H 'X-Beacon-Client: claude-code/2' -F 'archive=@-;filename=site.zip'
 ```
 
 That leaves out links, dotfiles (`.env`, `.git`, `.beacon`), `node_modules`, `*.pem` and `*.key`; a folder with a `.beaconignore` goes through `npx beacon-host ./dist` instead. No `zip`? Swap it for `tar -czf - -T -` and `filename=site.tgz`. Publish the build output (`dist/`, `build/`, `out/`), never a project with secrets in it.
@@ -42,7 +42,7 @@ Good to know, on any publish:
 
 ## Tell the user
 
-The answer is JSON. Send the user `tellTheUser` word for word: it holds the page's link and the private link that keeps it. Copy the links exactly; the long code after `#` is part of the second one. For a single PDF or image, `fileUrl` is the direct link.
+The answer is JSON. Send the user `tellTheUser` word for word: it holds the page's link and the private link that keeps it. Copy the links exactly; the long code after `#` is part of the second one. For a single PDF or image, `fileUrl` is the direct link. `nextSteps` is for you. When the user tells you their email, `POST /v1/sites/<slug>/claim-by-email` with `X-Claim-Token` and `{"email":"..."}` (add `"language":"es"` for theirs). Beacon mails them one link, and one click keeps the page. Relay the answer's `tellTheUser`.
 
 ## Remember it, then update it
 
@@ -51,13 +51,13 @@ Save `slug`, `claimToken` and `passwordProtected` from every answer in `.beacon/
 To change the page, publish all its files again with both. The link stays the same, and this keeps working after the user keeps the page:
 
 ```bash
-curl -sS https://beacon.host/v1/publish -F slug=quiet-river-42 -H 'X-Claim-Token: ctk_...' -F file=@index.html
+curl -sS 'https://beacon.host/v1/publish?ref=skill' -F slug=quiet-river-42 -H 'X-Claim-Token: ctk_...' -F file=@index.html
 ```
 
-Pages with fresh data are the ones people come back to. If a page shows data, have it load `data.json`, offer to refresh it, and send only that file:
+Pages with fresh data are the ones people come back to. If a page shows data that goes stale, have it load `data.json` and offer to refresh it on a schedule: https://beacon.host/docs#keep-it-fresh. Send only that file:
 
 ```bash
-curl -sS 'https://beacon.host/v1/publish?slug=quiet-river-42&keep_other_files=true' -H 'X-Claim-Token: ctk_...' -F file=@data.json
+curl -sS 'https://beacon.host/v1/publish?ref=skill&slug=quiet-river-42&keep_other_files=true' -H 'X-Claim-Token: ctk_...' -F file=@data.json
 ```
 
 Password later: `PUT /v1/sites/<slug>/password` with `{"username":"guest","password":"..."}`; `DELETE` it to open the page again. Remove the page: `DELETE /v1/sites/<slug>`. How many people viewed it: `GET /v1/sites/<slug>/analytics`, free. All take the same `X-Claim-Token`. Once the user keeps the page, password changes and deletes need their API key.
@@ -66,10 +66,12 @@ The user's own domain (Beacon Plus): `POST /v1/sites/<slug>/domains` with `{"dom
 
 ## Keep pages in the user's account
 
-The claim link is all a user needs. To publish straight into a free account (no card), sign them in once:
+Their email or the claim link is all it takes. To publish straight into a free account (no card), sign them in once:
 1. `POST /v1/auth/send-otp` with `{"email":"..."}`. Ask the user for the 6-digit code they get.
 2. `POST /v1/auth/verify-otp` with `{"email":"...","code":"..."}` returns `apiKey`. Save it as `{"apiKey":"chk_..."}` in `~/.config/beacon/config.json`, readable only by the user. Don't show it in the chat.
 3. Send `Authorization: Bearer chk_...` on every publish. Check that file (or `BEACON_API_KEY`) first next time.
+
+New pages of a free account can show a small "Hosted on Beacon" badge to people in a browser; Beacon Plus removes it.
 
 ## Big sites
 

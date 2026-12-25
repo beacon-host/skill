@@ -71,7 +71,8 @@ HASH_CHUNK = 1024 * 1024
 SKIP_DIRS = {"node_modules", "__pycache__", "venv"}
 SKIP_FILES = {".DS_Store", "Thumbs.db", "desktop.ini"}
 SECRET_FILES = {".env", ".npmrc", ".pypirc", ".netrc", ".pgpass", ".git-credentials",
-                "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"}
+                "credentials.json"}
+SECRET_NAMES = re.compile(r"(id_[a-z0-9_-]+|service[-_]?account.*\.json)\Z")  # SSH keys, Google service accounts
 SECRET_SUFFIXES = (".pem", ".p12", ".pfx")
 IGNORE_FILES = (".gitignore", ".beaconignore")
 
@@ -132,7 +133,7 @@ def content_type(name):
 
 def is_secret(path):
     lower = os.path.basename(path).lower()
-    if lower in SECRET_FILES or lower.startswith(".env.") or lower.endswith(SECRET_SUFFIXES):
+    if lower in SECRET_FILES or SECRET_NAMES.match(lower) or lower.startswith(".env.") or lower.endswith(SECRET_SUFFIXES):
         return True
     if not lower.endswith(".key"):
         return False
