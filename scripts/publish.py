@@ -6,6 +6,7 @@
     python3 publish.py report.html               # one file (an .html file is served as index.html)
     python3 publish.py ./dist my-site            # pick the subdomain: my-site.beacon.host
     python3 publish.py ./dist --expires 2h       # delete the site 2 hours from now
+    python3 publish.py ./dist --password secret  # ask visitors for a password
 
 Without an API key the site is anonymous: it lasts 24 hours and the output
 includes a claim URL the user can open to keep it. With an API key the site is
@@ -13,16 +14,19 @@ permanent. The key is read from BEACON_API_KEY, else from
 ~/.config/beacon/config.json ({"apiKey": "chk_..."}, the file `beacon login`
 writes).
 
-Never uploaded from a folder: .git and other version-control folders,
-node_modules, virtualenvs, .beacon, anything matched by the folder's
-.gitignore or .beaconignore, and files that usually hold secrets (.env and
-.env.*, .npmrc, .pypirc, .netrc, SSH keys, *.pem, *.key, *.p12, *.pfx). Each
-skipped path is listed on stderr and in the "skipped" output field.
+Left out of a folder: links, names starting with a dot (.git, .env, .aws,
+.beacon, except .well-known), node_modules, virtualenvs, files that usually
+hold secrets (.npmrc, SSH and other private keys, *.pem) and what the
+.gitignore and .beaconignore at its top name. Patterns: * ? [..] **/ ! and a
+last /. Each skipped path is listed on stderr and in the "skipped" output field.
 
 Publishing the same path again from the same directory updates the same site.
 The slug and claim token are kept per published path in ./.beacon/publish.json
 (git-ignored through ./.beacon/.gitignore), so two different files published
-from one folder get two different sites. Use --no-save to skip that.
+from one folder get two different sites. --new publishes a new site instead,
+and --no-save neither reads nor writes that file. An update that fails stops:
+only a site that is really gone is published again as a new one, and one that
+had a password never is.
 
 --expires DURATION|RFC3339 (90m, 2h, 7d, 2026-10-08T00:00:00Z) sets when the
 site is deleted. Without an API key it can only be sooner than 24 hours; with
@@ -36,13 +40,15 @@ summary on stderr.
 """
 
 import argparse
-import fnmatch
 import hashlib
+import http.client
 import json
 import math
 import mimetypes
 import os
+import re
 import secrets
+import shlex
 import sys
 import time
 import urllib.error
@@ -50,7 +56,9 @@ import urllib.parse
 import urllib.request
 import uuid
 
-VERSION = "1.2.0"
+VERSION = "2.0.0"
+PROGRAM = "publish.py"  # the PyPI package sets its own name and version
+CLIENT = "publish.py/" + VERSION
 DEFAULT_API_URL = "https://beacon.host"
 DOCS_URL = "https://beacon.host/skill.md"
 STATE_FILE = os.path.join(".beacon", "publish.json")
@@ -59,11 +67,12 @@ HASH_CHUNK = 1024 * 1024
 
 # Never published from a folder: version control, dependencies, local state, and
 # files that usually hold secrets. The server refuses the secret names too.
-SKIP_DIRS = {".git", ".hg", ".svn", "node_modules", ".beacon", "__pycache__", ".venv", "venv"}
+# Names starting with a dot are skipped too, except .well-known.
+SKIP_DIRS = {"node_modules", "__pycache__", "venv"}
 SKIP_FILES = {".DS_Store", "Thumbs.db", "desktop.ini"}
 SECRET_FILES = {".env", ".npmrc", ".pypirc", ".netrc", ".pgpass", ".git-credentials",
                 "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"}
-SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
+SECRET_SUFFIXES = (".pem", ".p12", ".pfx")
 IGNORE_FILES = (".gitignore", ".beaconignore")
 
 # Deterministic types for common web files (mimetypes differs across systems).
@@ -121,17 +130,47 @@ def content_type(name):
     return guessed
 
 
-def is_secret(name):
-    lower = name.lower()
-    return lower in SECRET_FILES or lower.startswith(".env.") or lower.endswith(SECRET_SUFFIXES)
+def is_secret(path):
+    lower = os.path.basename(path).lower()
+    if lower in SECRET_FILES or lower.startswith(".env.") or lower.endswith(SECRET_SUFFIXES):
+        return True
+    if not lower.endswith(".key"):
+        return False
+    with open(path, "rb") as f:  # Keynote presentations end in .key too
+        return b"PRIVATE KEY" in f.read(HASH_CHUNK)
 
 
 # ── .gitignore / .beaconignore (the common subset of the syntax) ──
-# Supported: comments, blank lines, "!" negation, trailing "/" (directories
-# only), patterns with a "/" (anchored at the folder root) and patterns without
-# one (matched against the name at any depth), and * ? [] ** wildcards. Only
-# the ignore files at the root of the published folder are read, as with the
-# beacon CLI.
+# Supported: comments, "!" negation, trailing "/" (directories only), patterns
+# with a "/" (anchored at the folder root) and without one (matched against the
+# name at any depth), and * ? [] ** wildcards. Only the ignore files at the root
+# of the published folder are read, as with the beacon CLI.
+
+def glob_regex(glob):
+    """* and ? stop at a slash, ** doesn't, and a/**/b also matches a/b."""
+    out, i = "", 0
+    while i < len(glob):
+        c = glob[i]
+        end = glob.find("]", i + 2) if c == "[" else -1
+        if glob.startswith("**/", i) and (i == 0 or glob[i - 1] == "/"):
+            out += "(?:.*/)?"
+            i += 2
+        elif glob.startswith("**", i):
+            out += ".*"
+            i += 1
+        elif c == "*":
+            out += "[^/]*"
+        elif c == "?":
+            out += "[^/]"
+        elif end > 0:
+            chars = glob[i + 1:end].replace("\\", "\\\\").replace("[", "\\[")
+            out += "[" + ("^" + chars[1:] if chars.startswith("!") else chars) + "]"
+            i = end
+        else:
+            out += re.escape(c)
+        i += 1
+    return re.compile(out + r"\Z", re.S)
+
 
 def load_ignore_rules(root):
     rules = []
@@ -155,7 +194,7 @@ def load_ignore_rules(root):
             anchored = "/" in line
             line = line.lstrip("/")
             if line:
-                rules.append((negate, dir_only, anchored, line))
+                rules.append((negate, dir_only, anchored, glob_regex(line)))
     return rules
 
 
@@ -165,11 +204,7 @@ def is_ignored(rules, rel, is_dir):
     for negate, dir_only, anchored, pattern in rules:
         if dir_only and not is_dir:
             continue
-        if anchored:
-            hit = fnmatch.fnmatchcase(rel, pattern) or (
-                pattern.startswith("**/") and fnmatch.fnmatchcase(rel, pattern[3:]))
-        else:
-            hit = fnmatch.fnmatchcase(base, pattern)
+        hit = pattern.match(rel if anchored else base)
         if hit:
             ignored = not negate
     return ignored
@@ -177,9 +212,12 @@ def is_ignored(rules, rel, is_dir):
 
 def collect(source):
     """Return (entries, skipped). Each entry is (local_path, remote_path)."""
+    source = os.path.abspath(source)
+    if os.path.islink(source):
+        raise PublishError("%s is a link, and links are not published. Name what it points to" % source)
     if os.path.isfile(source):
         name = os.path.basename(source)
-        if is_secret(name):
+        if is_secret(source):
             raise PublishError("refusing to publish %s: it looks like a secrets file" % source)
         remote = "index.html" if name.lower().endswith((".html", ".htm")) else name
         return [(source, remote)], []
@@ -189,25 +227,29 @@ def collect(source):
     entries, skipped = [], []
     for current, dirs, names in os.walk(source):
         kept = []
-        for d in sorted(dirs):
-            rel = os.path.relpath(os.path.join(current, d), source).replace(os.sep, "/")
-            if d in SKIP_DIRS or is_ignored(rules, rel, True):
-                skipped.append(rel + "/")
-            else:
-                kept.append(d)
-        dirs[:] = kept
-        for name in sorted(names):
+        for name in sorted(dirs + names):
             full = os.path.join(current, name)
             rel = os.path.relpath(full, source).replace(os.sep, "/")
+            is_dir = name in dirs
             if name in SKIP_FILES or name in IGNORE_FILES:
                 continue
-            if is_secret(name):
-                skipped.append(rel + " (looks like a secret)")
-                continue
-            if is_ignored(rules, rel, False) or not os.path.isfile(full):
+            if os.path.islink(full):
+                skipped.append(rel + " (a link)")
+            elif name.startswith(".") and name != ".well-known":
+                skipped.append(rel + ("/" if is_dir else "") + " (hidden)")
+            elif is_dir and (name in SKIP_DIRS or is_ignored(rules, rel, True)):
+                skipped.append(rel + "/")
+            elif is_dir:
+                kept.append(name)
+            elif not os.path.isfile(full):
                 skipped.append(rel)
-                continue
-            entries.append((full, rel))
+            elif is_secret(full):
+                skipped.append(rel + " (looks like a secret)")
+            elif is_ignored(rules, rel, False):
+                skipped.append(rel)
+            else:
+                entries.append((full, rel))
+        dirs[:] = kept
     return entries, skipped
 
 
@@ -246,6 +288,16 @@ def config_api_key():
     return key if isinstance(key, str) else ""
 
 
+class RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """A redirect would carry the key or token somewhere else."""
+
+    def redirect_request(self, *args):
+        return None
+
+
+opener = urllib.request.build_opener(RefuseRedirects)
+
+
 class Client:
     def __init__(self, base, api_key):
         self.base = base.rstrip("/")
@@ -254,8 +306,8 @@ class Client:
     def headers(self, claim_token="", extra=None):
         h = {
             "Accept": "application/json",
-            "User-Agent": "beacon-publish.py/%s (Python %d.%d)" % (VERSION, sys.version_info[0], sys.version_info[1]),
-            "X-Beacon-Client": os.environ.get("BEACON_CLIENT") or os.environ.get("CHORUS_CLIENT") or "publish.py/" + VERSION,
+            "User-Agent": "beacon-%s (Python %d.%d)" % (CLIENT, sys.version_info[0], sys.version_info[1]),
+            "X-Beacon-Client": os.environ.get("BEACON_CLIENT") or os.environ.get("CHORUS_CLIENT") or CLIENT,
         }
         if self.api_key:
             h["Authorization"] = "Bearer " + self.api_key
@@ -273,7 +325,7 @@ class Client:
         for attempt in range(retries + 1):
             req = urllib.request.Request(url, data=data, method=method, headers=headers)
             try:
-                with urllib.request.urlopen(req, timeout=60) as res:
+                with opener.open(req, timeout=60) as res:
                     raw = res.read()
                     return res.status, parse_json(raw)
             except urllib.error.HTTPError as e:
@@ -281,11 +333,11 @@ class Client:
                     time.sleep(1 + attempt)
                     continue
                 return e.code, parse_json(e.read())
-            except urllib.error.URLError as e:
+            except (OSError, http.client.HTTPException) as e:  # URLError, a timeout, a dropped connection
                 if attempt < retries:
                     time.sleep(1 + attempt)
                     continue
-                raise PublishError("cannot reach %s: %s" % (self.base, e.reason)) from None
+                raise PublishError("cannot reach %s: %s" % (self.base, getattr(e, "reason", e))) from None
         raise PublishError("unreachable")
 
 
@@ -316,7 +368,7 @@ def put_bytes(url, body, ctype, length):
             "Content-Length": str(length),
         })
         try:
-            with urllib.request.urlopen(req, timeout=300) as res:
+            with opener.open(req, timeout=300) as res:
                 res.read()
                 return res.headers.get("ETag", "")
         except urllib.error.HTTPError as e:
@@ -325,11 +377,11 @@ def put_bytes(url, body, ctype, length):
                 time.sleep(1 + attempt)
                 continue
             raise PublishError("upload rejected (HTTP %s): %s" % (e.code, detail)) from None
-        except urllib.error.URLError as e:
+        except (OSError, http.client.HTTPException) as e:
             if attempt < 2:
                 time.sleep(1 + attempt)
                 continue
-            raise PublishError("upload failed: %s" % e.reason) from None
+            raise PublishError("upload failed: %s" % getattr(e, "reason", e)) from None
     raise PublishError("upload failed")
 
 
@@ -382,32 +434,48 @@ def state_key(source):
     return absolute if rel == ".." or rel.startswith("../") else rel
 
 
+def refuse_linked_state():
+    """A link here could send the claim token, or what we write, somewhere else."""
+    for name in (".beacon", STATE_FILE, os.path.join(".beacon", ".gitignore")):
+        if os.path.islink(name):
+            raise PublishError("%s is a link. Remove it first: %s keeps the site's private token there" % (name, PROGRAM))
+
+
+def write_privately(path, text):
+    tmp = "%s.%s" % (path, secrets.token_hex(8))
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
 def load_state():
+    why = "it is not in the format this script writes"
     try:
         with open(STATE_FILE) as f:
             data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+        sites = data.get("sites", {}) if isinstance(data, dict) else None
+        if isinstance(sites, dict) and all(isinstance(site, dict) for site in sites.values()):
+            return data
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError) as e:
+        why = e
+    raise PublishError("can't read %s (%s), so nothing was published. It says which sites are yours: repair it, "
+                       "or delete it to start over" % (os.path.abspath(STATE_FILE), why))
 
 
 def save_state(state):
     try:
         os.makedirs(".beacon", exist_ok=True)
+        refuse_linked_state()
         ignore = os.path.join(".beacon", ".gitignore")
         existing = ""
         if os.path.exists(ignore):
             with open(ignore) as f:
                 existing = f.read()
         if "publish.json" not in existing.split():
-            with open(ignore, "a") as f:
-                f.write(("" if existing.endswith("\n") or not existing else "\n") + "publish.json\n")
-        tmp = STATE_FILE + ".tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
-            json.dump(state, f, indent=2)
-            f.write("\n")
-        os.replace(tmp, STATE_FILE)
+            write_privately(ignore, existing + ("" if existing.endswith("\n") or not existing else "\n") + "publish.json\n")
+        write_privately(STATE_FILE, json.dumps(state, indent=2) + "\n")
         return True
     except OSError as e:
         log("warning: could not save %s (%s); the next run will create a new site" % (STATE_FILE, e))
@@ -426,6 +494,39 @@ def parse_expires(raw):
     if "T" in raw and (raw.endswith("Z") or "+" in raw[10:] or "-" in raw[10:]):
         return raw, None
     raise PublishError("--expires takes a duration (90m, 2h, 7d) or an RFC 3339 time, not %r" % raw)
+
+
+def page_status(client, slug):
+    """What a visitor without a password gets, or None if nothing answers."""
+    scheme, host = client.base.split("://", 1)
+    try:
+        req = urllib.request.Request("%s://%s.%s/" % (scheme, slug, host), method="HEAD")
+        with opener.open(req, timeout=30) as res:
+            return res.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except (OSError, http.client.HTTPException):
+        return None
+
+
+def is_locked(client, slug):
+    return {200: False, 404: False, 401: True}.get(page_status(client, slug))
+
+
+def saved_site_is_gone(client, slug, claim_token, again):
+    """Whether the site saved for this path can't be updated because it's gone.
+
+    Only then may it be published again as a new one. Anything else (access
+    ended, taken down, a server error) stops, so an update never becomes a
+    second public site.
+    """
+    status, res = client.call("GET", "/v1/sites/%s" % slug, claim_token=claim_token, retries=2)
+    if status == 200:
+        return False
+    if status == 404 and page_status(client, slug) == 404:
+        return True
+    raise PublishError("could not update %s: %s\nNothing was published. To publish a new site on purpose: %s"
+                       % (slug, error_text(status, res), again))
 
 
 def create_site(client, files, slug):
@@ -464,33 +565,45 @@ def publish(args):
 
     client = Client(base, api_key)
     key = state_key(args.path)
+    if not args.no_save:
+        refuse_linked_state()
     state = load_state() if not args.no_save else {}
-    sites = state.get("sites") if isinstance(state.get("sites"), dict) else {}
-    saved = sites.get(key) or {}
+    sites = state.get("sites") or {}
+    saved = {} if args.new else sites.get(key) or {}
     slug = wanted_slug or saved.get("slug", "")
-    claim_token = saved.get("claimToken", "") if saved.get("slug") == slug else ""
+    updating = bool(slug) and saved.get("slug") == slug
+    claim_token = saved.get("claimToken", "") if updating else ""
     notes = []
+    again = "%s %s --new" % (PROGRAM if PROGRAM != "publish.py" else "python3 publish.py", shlex.quote(args.path))
 
     # A saved anonymous site plus an API key: claim it first so it stops expiring.
     if slug and api_key and claim_token:
         status, res = client.call("POST", "/v1/sites/%s/claim" % slug, {"claimToken": claim_token})
         if status == 200:
             notes.append("claimed %s with your API key; it no longer expires" % slug)
-            claim_token = ""
+
+    if updating and saved_site_is_gone(client, slug, claim_token, again):
+        if saved.get("passwordProtected") is not False and not args.password:
+            if saved.get("passwordProtected"):
+                raise PublishError("%s is gone, and it had a password. Nothing was published. To publish a new site with one: "
+                                   "%s --password ..." % (slug, again))
+            raise PublishError("%s is gone, and it may have had a password. Nothing was published. To publish a new site: "
+                               "%s (add --password ... to lock it)" % (slug, again))
+        notes.append("%s is gone (expired or deleted); publishing a new site" % slug)
+        slug, claim_token, updating = wanted_slug, "", False
 
     res, status, created = None, 0, False
     if slug and (api_key or claim_token):
         status, res = client.call("POST", "/v1/sites/%s/versions" % slug, {"files": files}, claim_token, retries=1)
-        if status in (401, 404):
-            notes.append("could not update %s (%s); creating a new site" % (slug, error_text(status, res)))
+        if status != 200 and updating:
+            raise PublishError("could not update %s: %s\nNothing was published. To publish a new site on purpose: %s"
+                               % (slug, error_text(status, res), again))
+        if status == 404:  # with a key and no saved site, a slug nobody has yet is a new site
             res = None
     if res is None:
         claim_token = ""  # a new site gets its own token
         status, res = create_site(client, files, slug)
         created = True
-        if status == 409 and slug and not wanted_slug:
-            notes.append("slug %s is no longer available; publishing under a new slug" % slug)
-            status, res = create_site(client, files, "")
     if status != 200:
         raise PublishError("publish failed: %s\nDocs: %s" % (error_text(status, res), DOCS_URL))
 
@@ -504,6 +617,13 @@ def publish(args):
 
     try:
         missing_url = upload(client, slug, version.get("id", ""), pending, local, claim_token)
+        if args.password:
+            # Before the version goes live, so the site is never open.
+            status, locked = client.call("PUT", "/v1/sites/%s/password" % slug,
+                                         {"username": args.username, "password": args.password}, claim_token, retries=1)
+            if status != 200:
+                raise PublishError("setting the password failed: %s%s" % (
+                    error_text(status, locked), "" if created else ". If it has not changed, leave out --password: it stays on"))
     except PublishError:
         if created:
             # Don't leave a site that never went live holding its slug.
@@ -515,24 +635,26 @@ def publish(args):
             "This is expected from a beacon server in --dev-mode (no object storage); "
             "beacon.host always returns URLs." % len(missing_url))
 
-    finalize_url = version.get("finalizeUrl") or "/v1/sites/%s/versions/%s/finalize" % (slug, version.get("id", ""))
-    status, fin = client.call("POST", finalize_url, claim_token=claim_token, retries=1)
-    if status == 409 and "not pending" in str(fin.get("error", "")):
-        # A retried finalize whose first attempt already went through.
-        status, fin = 200, {}
+    finalize_url = version["finalizeExpiryUrl" if expires_at else "finalizeUrl"]
+    unsure = "\nThe site may be live anyway: %s. Look before you publish again" % site.get("url", slug)
+    try:
+        status, fin = client.call("POST", finalize_url, {"expiresAt": expires_at} if expires_at else None, claim_token, retries=1)
+        if status == 409:
+            # "not pending" is what a retry hears after its first try went through.
+            seen, now = client.call("GET", "/v1/sites/%s" % slug, claim_token=claim_token, retries=2)
+            if seen == 200 and (now.get("site") or {}).get("currentVersionId") == version.get("id"):
+                status, fin = 200, {"site": now["site"]}
+    except PublishError as e:
+        raise PublishError(str(e) + unsure) from None
     if status != 200:
-        raise PublishError("finalize failed: %s\nDocs: %s" % (error_text(status, fin), DOCS_URL))
+        if created and status < 500 and status != 409:  # refused for good, so it never went live
+            client.call("DELETE", "/v1/sites/%s" % slug, claim_token=claim_token)
+        raise PublishError("finalize failed: %s%s\nDocs: %s" % (error_text(status, fin), unsure if status >= 500 or status == 409 else "", DOCS_URL))
     site = fin.get("site") or site
     live = fin.get("version") or {}
+    kept_token = claim_token
     if site.get("ownerId"):
-        claim_token = ""  # owned sites are managed with the API key; a claim token no longer applies
-
-    if expires_at:
-        status, meta = client.call("PATCH", "/v1/sites/%s/metadata" % slug, {"expiresAt": expires_at}, claim_token)
-        if status == 200:
-            site = meta.get("site") or site
-        else:
-            notes.append("the site is live, but the expiry was not set: %s" % error_text(status, meta))
+        claim_token = ""  # nothing left to claim
 
     anonymous = bool(site.get("expiresAt")) and not site.get("ownerId")
     out = {
@@ -548,12 +670,22 @@ def publish(args):
         "alreadyStored": len(already),
         "totalBytes": total,
     }
+    locked = True if args.password else False if created else is_locked(client, slug)
+    if locked is None:
+        locked = saved.get("passwordProtected")
+    if locked is not None:
+        out["passwordProtected"] = locked
+    if args.password:
+        out["username"] = args.username
     if len(entries) == 1 and site.get("url"):
         remote = entries[0][1]
         out["fileUrl"] = site["url"] + "/" + ("" if remote == "index.html" else urllib.parse.quote(remote))
     if claim_token:
         out["claimUrl"] = res.get("claimUrl") or "%s/claim/%s#%s" % (base, slug, claim_token)
         out["claimToken"] = claim_token
+        tell = fin.get("tellTheUser")
+        if tell:
+            out["tellTheUser"] = tell
     if missing_url:
         out["notUploaded"] = missing_url
     if skipped:
@@ -563,8 +695,10 @@ def publish(args):
 
     if not args.no_save:
         entry = {"slug": slug}
-        if claim_token:
-            entry["claimToken"] = claim_token
+        if claim_token or (kept_token and site.get("agentAccessUntil")):
+            entry["claimToken"] = claim_token or kept_token  # still updates the page after its owner kept it
+        if locked is not None:
+            entry["passwordProtected"] = locked
         sites[key] = entry
         state["sites"] = sites
         if save_state(state):
@@ -574,7 +708,7 @@ def publish(args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        prog="publish.py",
+        prog=PROGRAM,
         description="Publish a folder or file to beacon.host and print its URL. "
                     "Standard library only; no install needed.",
         epilog="Environment: BEACON_API_KEY (optional, makes sites permanent; "
@@ -583,16 +717,30 @@ def main(argv=None):
     )
     parser.add_argument("path", help="folder or file to publish (use . for the current folder)")
     parser.add_argument("slug", nargs="?", default="", help="subdomain to use, e.g. my-site for my-site.beacon.host")
-    parser.add_argument("--slug", dest="slug_flag", metavar="SLUG", default="", help="same as the positional slug")
+    parser.add_argument("--slug", dest="slug_flag", metavar="SLUG", default=None, help="same as the positional slug")
     parser.add_argument("--api-url", default="", help="API base URL (default: $BEACON_API_URL or %s)" % DEFAULT_API_URL)
-    parser.add_argument("--expires", default="", metavar="WHEN",
+    parser.add_argument("--expires", default=None, metavar="WHEN",
                         help="delete the site at this time: 90m, 2h, 7d or RFC 3339 (max 24h without an API key)")
+    parser.add_argument("--password", default=None, help="ask visitors for this password")
+    parser.add_argument("--username", default="guest", help="the username that goes with it (default: guest)")
     parser.add_argument("--anonymous", action="store_true", help="ignore any API key and publish a 24-hour anonymous site")
+    parser.add_argument("--new", action="store_true", help="publish a new site instead of updating the saved one")
     parser.add_argument("--no-save", action="store_true", help="don't read or write ./.beacon/publish.json")
     parser.add_argument("--dry-run", action="store_true", help="print the manifest that would be sent, without any network calls")
-    parser.add_argument("--version", action="version", version="%(prog)s " + VERSION)
+    parser.add_argument("--version", action="version", version=CLIENT.replace("/", " "))
     args = parser.parse_args(argv)
 
+    if not args.path.strip():
+        log("error: the file or folder to publish is empty, so nothing was published")
+        return 1
+    if args.new and (args.slug or args.slug_flag):
+        log("error: --new publishes at a new address: leave out the slug")
+        return 1
+    for name in ("password", "username", "expires", "slug_flag"):
+        value = getattr(args, name)
+        if value is not None and not value.strip():
+            log("error: --%s is empty, so nothing was published" % name.split("_")[0])
+            return 1
     try:
         out = publish(args)
     except PublishError as e:
@@ -608,6 +756,8 @@ def main(argv=None):
     for note in out.get("notes", []):
         log("note: " + note)
     log("Published %d file(s) to %s" % (out["files"], out["url"]))
+    if out.get("username"):
+        log('Visitors sign in as "%s" with the password you chose' % out["username"])
     if out.get("anonymous"):
         log("Anonymous site: it expires %s. To keep it, open the claimUrl and sign in." % out.get("expiresAt"))
     elif out.get("expiresAt"):

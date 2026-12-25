@@ -15,8 +15,9 @@ Your site is live:
 
 https://quiet-river-42.beacon.host
 
-It will be deleted in 24 hours. To keep it, open this link and sign in with your email:
+It will be deleted in 24 hours. Keep it online for free, no card needed:
 https://beacon.host/claim/quiet-river-42#ctk_...
+(That second link is private: whoever opens it can take the page.)
 ```
 
 An anonymous site lasts 24 hours; the claim link keeps it, and signing in takes an emailed code, no password. How claiming works: https://beacon.host/guides/host-static-site-no-signup#claim-the-site-later
@@ -55,13 +56,19 @@ Cursor reads `.cursor-plugin/plugin.json` from this repo.
 
 ## MCP server
 
-beacon.host also runs a remote MCP server at `https://beacon.host/mcp` (Streamable HTTP, no OAuth) with `publish_site`, `get_site`, and `get_docs` tools. The Gemini CLI extension connects to it automatically. In Claude Code:
+beacon.host also runs a remote MCP server at `https://beacon.host/mcp` (Streamable HTTP, no OAuth) with `publish_site`, `get_site`, `get_site_stats`, `connect_domain`, `check_domain` and `get_docs` tools. The Gemini CLI extension connects to it automatically. In Claude Code:
 
 ```bash
 claude mcp add --transport http beacon https://beacon.host/mcp
 ```
 
 ## Publish without an agent
+
+```bash
+npx beacon-host ./dist
+```
+
+Prefer Python?
 
 `scripts/publish.py` publishes a folder or a single file. It needs Python 3.8+ and nothing else.
 
@@ -89,7 +96,8 @@ beacon deploy --pretty
 
 | Path | What it is |
 |---|---|
-| `skills/publish-website/SKILL.md` | The skill. It's the same file beacon.host serves at https://beacon.host/skill.md |
+| `skills/publish-website/SKILL.md` | Put a file or folder online. Only `curl`, no scripts to download. Same file as https://beacon.host/skill.md |
+| `skills/beacon-workers/SKILL.md` | Deploy APIs, webhooks, crons and D1 apps. Same file as https://beacon.host/workers-skill.md |
 | `scripts/publish.py` | A zero-dependency publisher (Python standard library only) |
 | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | Claude Code plugin and marketplace |
 | `.codex-plugin/plugin.json` | Codex plugin |
@@ -105,7 +113,6 @@ Everything this plugin sends goes to beacon.host or its file storage:
 - File contents are uploaded straight to Cloudflare R2 (`*.r2.cloudflarestorage.com`) through presigned URLs that the beacon.host API returns.
 - Signing in sends your email address to beacon.host, which emails you a 6-digit code.
 - `scripts/publish.py` reads an API key from `BEACON_API_KEY` or `~/.config/beacon/config.json` and sends it only to the beacon.host API (or to the URL you set in `BEACON_API_URL`).
-- The skill may download `publish.py` and the `beacon` CLI installer from beacon.host.
 
 Anonymous sites are deleted after 24 hours. Sites and workers in an account stay until you delete them.
 
