@@ -15,7 +15,7 @@ description: >
   no expiry. For APIs, webhooks, crons and databases use beacon-workers.
 metadata:
   homepage: https://beacon.host
-  version: "4.2.0"
+  version: "4.3.0"
 ---
 
 # Publish a website or file with beacon.host
@@ -37,7 +37,7 @@ That leaves out links, dotfiles (`.env`, `.git`, `.beacon`), `node_modules`, `*.
 Good to know, on any publish:
 - `-F slug=my-site` picks the address: `my-site.beacon.host`.
 - `--form-string username=guest --form-string 'password=...'` puts the page behind a login. Give the user both, and tell them to send the password separately from the link.
-- One request takes 4 MB, or 10 MB with an API key. Bigger: see "Big sites" below.
+- One request takes 20 MB, or 50 MB with an API key. Bigger: see "Big sites" below.
 - `-F expires=2h` (`90m`, `7d`, RFC 3339) deletes it sooner. Without an account a page lasts 24 hours at most.
 
 ## Tell the user
@@ -83,7 +83,7 @@ Files under 250 MB each, in three calls. Bigger files need an account and the `b
 ## When it fails
 
 Errors are JSON with `error` and often `hint`: read them, they say what to fix.
-- 409 on a new page: that slug is taken, use the free one it suggests. 413: too big for one request, use the three calls. 422 `content_blocked`: the upload holds a program. Leave it out. 429: 5 new pages an hour without an account. Update the page you have, or sign the user in.
+- 409 on a new page: that slug is taken, use the free one it suggests. 413: too big for one request, use the three calls. 422 `content_blocked`: the upload holds a program. Leave it out. 429: 10 new pages an hour without an account. Update the page you have, or sign the user in.
 - 404 from `/v1/publish` on an update: the page is gone. Publish a new one only if you saved `"passwordProtected":false`; otherwise ask first.
 - 401, 403, 409, 5xx, or a 404 from the three calls (it can mean the wrong account): stop and tell the user what it said. Never put up a new public page in its place unless they say so.
 - No internet where you run? Tell the user to drop the file on https://beacon.host/html-to-url.
