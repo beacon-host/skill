@@ -6,7 +6,7 @@ What it hosts:
 
 - HTML reports, dashboards and mini apps, plus whole static sites, PDFs and images, at `https://<slug>.beacon.host`
 - APIs and webhook receivers as Cloudflare Workers at `https://<slug>.worker.beacon.host` (free account, no Cloudflare account)
-- SQL databases (Cloudflare D1) for those workers, with Beacon Plus at $4 a month, your first month $1 (https://beacon.host/pricing)
+- A free SQL database (Cloudflare D1) for those workers, and 5 with Beacon Plus at $4 a month, your first month $1 (https://beacon.host/pricing)
 
 What your agent returns:
 

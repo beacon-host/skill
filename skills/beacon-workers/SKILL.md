@@ -13,12 +13,12 @@ description: >
   publish-website.
 metadata:
   homepage: https://beacon.host/workers
-  version: "1.0.0"
+  version: "1.1.0"
 ---
 
 # Deploy an API or backend with beacon.host
 
-Workers are JavaScript or TypeScript that runs on Cloudflare at `https://<slug>.worker.beacon.host` and stays up until you delete it. They need a free beacon.host account (an emailed code, no card), not a Cloudflare one. A static page is the `publish-website` skill: https://beacon.host/skill.md
+Workers are JavaScript or TypeScript that runs on Cloudflare at `https://<slug>.worker.beacon.host` and stays up until you delete it, with a SQL database if it needs one. They need a free beacon.host account (an emailed code, no card), not a Cloudflare one. A static page is the `publish-website` skill: https://beacon.host/skill.md
 
 Paths below are on `https://beacon.host`. JSON bodies need `Content-Type: application/json`, and `X-Beacon-Client: <your agent>/<version>` tells us which agent to fix things for.
 
@@ -70,21 +70,23 @@ Settings live in `.beacon/config.json`: `"crons"`, `"d1"`, `"vars"`.
 
 ## Webhooks
 
-Read the raw body with `await request.text()`, check the sender's HMAC signature against a secret, and answer 2xx within 10 seconds (GitHub doesn't retry). Then save it in D1 or forward it. GitHub and Stripe code: https://beacon.host/guides/deploy-webhook-from-agent
+Read the raw body with `await request.text()`, check the sender's HMAC signature against a secret, and answer 2xx within 10 seconds (GitHub doesn't retry). Then save it in the database (below) or forward it. GitHub and Stripe code: https://beacon.host/guides/deploy-webhook-from-agent
 
 ## Crons and logs
 
 `"crons": ["*/5 * * * *"]` in `.beacon/config.json`, or `crons` in the deploy metadata, runs the worker's `scheduled()` handler: 5 fields, UTC, weekdays as names (`MON-FRI`), up to 5 of them, once a minute at most. `beacon logs` streams every request and run. `GET /v1/capabilities` reports `logs` and `crons`.
 
-## Databases (Beacon Plus)
+## Databases
 
-D1 SQL databases and plain-text `vars` come with Beacon Plus, $4 a month (your first month is $1): https://beacon.host/pricing. Workers can bind D1 databases when `GET /v1/capabilities` with your Bearer key reports `storage.d1: true`. If it's false, tell the user D1 needs Beacon Plus. Only they can subscribe (`beacon upgrade` prints the link); never open or pay a checkout yourself.
+Every account has a free D1 SQL database for its workers. Put `"d1": {"DB": {}}` in `.beacon/config.json`, add numbered SQL files in `migrations/`, and run `beacon deploy`. The code queries `env.DB`. Plain-text settings go under `vars`.
 
-Put `"d1": {"DB": {}}` in `.beacon/config.json`, add numbered SQL files in `migrations/`, and run `beacon deploy`. The code queries `env.DB`. A code rollback doesn't undo a migration. Before you delete a database, ask the user and check its jurisdiction: EU databases and `--erase` deletes get no final export. Reference, REST included: https://beacon.host/docs#worker-storage
+A database belongs to one worker, and a second one on Free gets `409 storage_quota_exceeded`: tell the user Beacon Plus has 5, $4 a month (your first month is $1): https://beacon.host/pricing. Only they can subscribe (`beacon upgrade` prints the link); never open or pay a checkout yourself.
+
+A code rollback doesn't undo a migration. Before you delete a database, ask the user and check its jurisdiction: EU databases and `--erase` deletes get no final export. Reference, REST included: https://beacon.host/docs#worker-storage
 
 ## Limits
 
-An account's workers can answer 20,000 requests per UTC day on Free and 100,000 on Beacon Plus. Beacon Plus also allows 50,000 D1 rows written and 25,000,000 rows read per UTC day, and 2 GiB of D1 data in total. A request can use up to 1,000 ms of CPU. Beacon measures requests over 50 ms; 50 ms will become the limit on Free and Plus together, announced in advance. 50 subrequests on Free and 200 on Plus.
+An account's workers can answer 20,000 requests per UTC day on Free and 100,000 on Beacon Plus. Free allows 25,000 D1 rows written and 5,000,000 rows read per UTC day, and 100 MiB of D1 data. Beacon Plus allows 50,000 D1 rows written and 25,000,000 rows read per UTC day, and 2 GiB of D1 data in total. A request can use up to 1,000 ms of CPU. Beacon measures requests over 50 ms; 50 ms will become the limit on Free and Plus together, announced in advance. 50 subrequests on Free and 200 on Plus.
 
 Going over a daily D1 limit pauses the worker until you deploy again. Two such pauses within 30 days suspend the account for review. So deploy a fix, and never run `beacon resume` without asking the user. Plans and pauses: https://beacon.host/docs#plans
 
@@ -96,8 +98,9 @@ Errors carry `code`, `hint`, `retryable` and a `docs` link. Retry only when `ret
 
 - 409 `worker_not_deployed`: deploy before you set a secret. 409 `deploy_in_progress`: another change is running, try again shortly.
 - 422 `deploy_failed`: Cloudflare refused the code. The message says where.
-- 403 `storage_kind_not_enabled` or `vars_not_enabled`: D1 and plain-text vars need Beacon Plus. Tell the user, or deploy without them.
-- 403 `worker_paused`, `plan_lapsed` or `account_suspended`: follow `hint`.
+- 422 `deploy_rolled_back`: the new version crashed, so Beacon put the last one back. `detail` has the exception. Fix it and deploy again.
+- 409 `storage_quota_exceeded`: one database more than the plan has. Tell the user, or deploy without the new one.
+- 403 `worker_paused` or `account_suspended`: follow `hint`.
 - 429 `daily_request_limit_reached` from the worker's URL: the day's requests are used up. They come back at 00:00 UTC.
 - 503 `worker_paused` from its URL: usually a daily D1 limit. Deploy a fix. `worker_cpu_limit` or `worker_subrequest_limit`: make that request do less.
 
