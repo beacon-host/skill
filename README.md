@@ -2,6 +2,12 @@
 
 Ask your coding agent to "publish this", "host this" or "put this online" and it uploads the folder to [beacon.host](https://beacon.host) and hands back `https://<slug>.beacon.host`. No account needed. Works in Claude Code, Codex, Cursor, Gemini CLI, OpenCode and any agent that reads SKILL.md.
 
+Publish an HTML file from a shell or your own code in one request and get a public URL. Free, no signup, no API key:
+
+```bash
+curl -sS https://beacon.host/v1/publish -F file=@index.html
+```
+
 What it hosts:
 
 - HTML reports, dashboards and mini apps, plus whole static sites, PDFs and images, at `https://<slug>.beacon.host`
