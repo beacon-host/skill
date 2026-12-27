@@ -6,14 +6,15 @@ description: >
   "add a backend to my site", "build a chatbot and put it online", "store
   form submissions", "save data from my page", "proxy an API with a secret
   key", "webhook endpoint", "GitHub or Stripe webhook receiver", "run this
-  every hour" (cron), "add a database", "deploy this Hono / Workers app",
-  or "show me the logs". JavaScript or TypeScript on Cloudflare at
+  every hour" (cron), "add a database", "host an MCP server",
+  "remote MCP server", "deploy this Hono / Workers app", or "show me the
+  logs". JavaScript or TypeScript on Cloudflare at
   {slug}.worker.beacon.host, with secrets, crons, live logs and D1 SQL
   databases, and no Cloudflare account. For a page, folder or file, use
   publish-website.
 metadata:
   homepage: https://beacon.host/workers
-  version: "1.1.0"
+  version: "1.2.0"
 ---
 
 # Deploy an API or backend with beacon.host
@@ -71,6 +72,10 @@ Settings live in `.beacon/config.json`: `"crons"`, `"d1"`, `"vars"`.
 ## Webhooks
 
 Read the raw body with `await request.text()`, check the sender's HMAC signature against a secret, and answer 2xx within 10 seconds (GitHub doesn't retry). Then save it in the database (below) or forward it. GitHub and Stripe code: https://beacon.host/guides/deploy-webhook-from-agent
+
+## MCP servers
+
+`beacon init my-mcp --template mcp`, then `beacon deploy` in that folder: a remote MCP server at `https://<slug>.worker.beacon.host/mcp` that any assistant can add by address. Put the user's tools in `index.ts`, and call one before you hand over the address. A token, a database, the line for each assistant and the MCP registry: https://beacon.host/guides/host-mcp-server.md
 
 ## Crons and logs
 

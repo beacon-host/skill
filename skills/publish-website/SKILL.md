@@ -15,7 +15,7 @@ description: >
   no expiry. For APIs, webhooks, crons and databases use beacon-workers.
 metadata:
   homepage: https://beacon.host
-  version: "4.3.1"
+  version: "4.3.2"
 ---
 
 # Publish a website or file with beacon.host
@@ -70,8 +70,6 @@ Their email or the claim link is all it takes. To publish straight into a free a
 1. `POST /v1/auth/send-otp` with `{"email":"..."}`. Ask the user for the 6-digit code they get.
 2. `POST /v1/auth/verify-otp` with `{"email":"...","code":"..."}` returns `apiKey`. Save it as `{"apiKey":"chk_..."}` in `~/.config/beacon/config.json`, readable only by the user. Don't show it in the chat.
 3. Send `Authorization: Bearer chk_...` on every publish. Check that file (or `BEACON_API_KEY`) first next time.
-
-New pages of a free account can show a small "Hosted on Beacon" badge to people in a browser; Beacon Plus removes it.
 
 ## Big sites
 
