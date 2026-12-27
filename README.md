@@ -113,7 +113,7 @@ Everything this plugin sends goes to beacon.host or its file storage:
 - Signing in sends your email address to beacon.host, which emails you a 6-digit code.
 - `scripts/publish.py` reads an API key from `BEACON_API_KEY` or `~/.config/beacon/config.json` and sends it only to the beacon.host API (or to the URL you set in `BEACON_API_URL`).
 
-Anonymous sites are deleted after 24 hours. Sites and workers in an account stay until you delete them.
+Anonymous sites go offline after 24 hours, and can come back for 7 more days. Sites and workers in an account stay until you delete them.
 
 - Privacy policy: https://beacon.host/privacy
 - Terms: https://beacon.host/terms

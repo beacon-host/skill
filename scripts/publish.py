@@ -356,6 +356,8 @@ def error_text(status, res):
     text = "%s (HTTP %s)" % (msg, status)
     if status == 429:
         text += ". Anonymous publishing is rate limited per IP; set BEACON_API_KEY for a higher limit"
+    if "claimUrl" in res:  # the site is offline, and the hint says how it comes back
+        text += "\n" + res["hint"]
     return text
 
 
@@ -517,9 +519,9 @@ def is_locked(client, slug):
 def saved_site_is_gone(client, slug, claim_token, again):
     """Whether the site saved for this path can't be updated because it's gone.
 
-    Only then may it be published again as a new one. Anything else (access
-    ended, taken down, a server error) stops, so an update never becomes a
-    second public site.
+    Only then may it be published again as a new one. Anything else (offline
+    but not gone, access ended, taken down, a server error) stops, so an
+    update never becomes a second public site.
     """
     status, res = client.call("GET", "/v1/sites/%s" % slug, claim_token=claim_token, retries=2)
     if status == 200:

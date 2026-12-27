@@ -15,7 +15,7 @@ description: >
   no expiry. For APIs, webhooks, crons and databases use beacon-workers.
 metadata:
   homepage: https://beacon.host
-  version: "4.3.0"
+  version: "4.3.1"
 ---
 
 # Publish a website or file with beacon.host
@@ -84,6 +84,7 @@ Files under 250 MB each, in three calls. Bigger files need an account and the `b
 
 Errors are JSON with `error` and often `hint`: read them, they say what to fix.
 - 409 on a new page: that slug is taken, use the free one it suggests. 413: too big for one request, use the three calls. 422 `content_blocked`: the upload holds a program. Leave it out. 429: 10 new pages an hour without an account. Update the page you have, or sign the user in.
+- 409 with a `claimUrl`: the page's 24 hours are up, and it can still come back at the same address. Tell the user what `hint` says.
 - 404 from `/v1/publish` on an update: the page is gone. Publish a new one only if you saved `"passwordProtected":false`; otherwise ask first.
 - 401, 403, 409, 5xx, or a 404 from the three calls (it can mean the wrong account): stop and tell the user what it said. Never put up a new public page in its place unless they say so.
 - No internet where you run? Tell the user to drop the file on https://beacon.host/html-to-url.
