@@ -28,6 +28,9 @@ and --no-save neither reads nor writes that file. An update that fails stops:
 only a site that is really gone is published again as a new one, and one that
 had a password never is.
 
+The files go straight to Beacon's storage host. Where a network doesn't reach
+it, they go to beacon.host instead.
+
 --expires DURATION|RFC3339 (90m, 2h, 7d, 2026-10-08T00:00:00Z) sets when the
 site is deleted. Without an API key it can only be sooner than 24 hours; with
 one, any future time.
@@ -42,6 +45,7 @@ summary on stderr.
 import argparse
 import hashlib
 import http.client
+import io
 import json
 import math
 import mimetypes
@@ -49,6 +53,7 @@ import os
 import re
 import secrets
 import shlex
+import socket
 import sys
 import time
 import urllib.error
@@ -56,7 +61,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 PROGRAM = "publish.py"  # the PyPI package sets its own name and version
 CLIENT = "publish.py/" + VERSION
 DEFAULT_API_URL = "https://beacon.host"
@@ -64,6 +69,10 @@ DOCS_URL = "https://beacon.host/skill.md"
 STATE_FILE = os.path.join(".beacon", "publish.json")
 PART_SIZE = 8 * 1024 * 1024  # the server presigns multipart uploads in 8 MiB parts
 HASH_CHUNK = 1024 * 1024
+PATIENCE = 45  # seconds without progress before an upload counts as broken
+RELAY_FILES = 1000  # what POST /v1/publish takes in one request
+RELAY_BYTES = 20 * 1024 * 1024
+RELAY_BYTES_WITH_KEY = 50 * 1024 * 1024
 
 # Never published from a folder: version control, dependencies, local state, and
 # files that usually hold secrets. The server refuses the secret names too.
@@ -113,6 +122,10 @@ WEB_TYPES = {
 
 class PublishError(Exception):
     pass
+
+
+class BrokeOff(PublishError):
+    """An upload the storage host didn't take, and not because of the file: no answer, or a busy one."""
 
 
 def log(msg):
@@ -296,7 +309,47 @@ class RefuseRedirects(urllib.request.HTTPRedirectHandler):
         return None
 
 
-opener = urllib.request.build_opener(RefuseRedirects)
+class Connection(http.client.HTTPSConnection):
+    def connect(self):
+        """Give up on a silent host in PATIENCE: on its own, Python waits that long for each of its addresses."""
+        timeout = self.timeout
+        self.timeout = min(timeout, PATIENCE) / len(socket.getaddrinfo(self.host, self.port, 0, socket.SOCK_STREAM))
+        super().connect()
+        self.sock.settimeout(timeout)
+
+
+class Connections(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(Connection, req, context=self._context)
+
+
+opener = urllib.request.build_opener(RefuseRedirects, Connections)
+
+
+def timeout_for(length, seconds=PATIENCE):
+    """How long an upload may stand still. The system takes up to 4 MB before they have left, so those get time too: 64 KB a second."""
+    return seconds + min(length, 4 * 1024 * 1024) / 65536
+
+
+class Form:
+    """Files, (path, size) each, as a multipart body that is read from disk as it is sent. They go under numbers: the server
+    knows them by their hashes."""
+
+    def __init__(self, files):
+        self.files = files
+        self.boundary = secrets.token_hex(16)
+        self.end = ("\r\n--%s--\r\n" % self.boundary).encode()
+        self.size = sum(len(self.head(0)) + size for _, size in files) + len(self.end)
+
+    def head(self, number):
+        return ('\r\n--%s\r\nContent-Disposition: form-data; name="file"; filename="%04d"\r\n\r\n' % (self.boundary, number)).encode()
+
+    def __iter__(self):
+        for number, (path, _) in enumerate(self.files):
+            with open(path, "rb") as f:
+                yield self.head(number) + f.read(65536)
+                yield from iter(lambda: f.read(65536), b"")
+        yield self.end
 
 
 class Client:
@@ -319,21 +372,25 @@ class Client:
 
     def call(self, method, path, body=None, claim_token="", extra=None, retries=0):
         url = path if path.startswith("http") else self.base + path
-        data = json.dumps(body).encode() if body is not None else None
-        headers = self.headers(claim_token, extra)
-        if data is not None:
+        headers, timeout, busy = self.headers(claim_token, extra), 60, (502, 503, 504)
+        if isinstance(body, Form):
+            headers["Content-Type"] = "multipart/form-data; boundary=" + body.boundary
+            headers["Content-Length"] = str(body.size)
+            timeout, busy = timeout_for(body.size, 180), busy + (429,)  # too many big uploads at once from this address
+        elif body is not None:
             headers["Content-Type"] = "application/json"
+            body = json.dumps(body).encode()
         for attempt in range(retries + 1):
-            req = urllib.request.Request(url, data=data, method=method, headers=headers)
+            req = urllib.request.Request(url, data=body, method=method, headers=headers)
             try:
-                with opener.open(req, timeout=60) as res:
+                with opener.open(req, timeout=timeout) as res:
                     raw = res.read()
                     return res.status, parse_json(raw)
             except urllib.error.HTTPError as e:
-                if e.code in (502, 503, 504) and attempt < retries:
+                if e.code in busy and attempt < retries:
                     time.sleep(1 + attempt)
                     continue
-                return e.code, parse_json(e.read())
+                return e.code, parse_json(refusal(e))
             except (OSError, http.client.HTTPException) as e:  # URLError, a timeout, a dropped connection
                 if attempt < retries:
                     time.sleep(1 + attempt)
@@ -351,6 +408,14 @@ def parse_json(raw):
         return {"error": raw.decode("utf-8", "replace")[:500]}
 
 
+def refusal(e):
+    """The body of an HTTP error, or as much of it as came: a cut-off answer must not end the script before it has cleaned up."""
+    try:
+        return e.read()
+    except (OSError, http.client.HTTPException) as cut:
+        return getattr(cut, "partial", b"")
+
+
 def error_text(status, res):
     msg = res.get("error", res) if isinstance(res, dict) else res
     text = "%s (HTTP %s)" % (msg, status)
@@ -361,40 +426,69 @@ def error_text(status, res):
     return text
 
 
-def put_bytes(url, body, ctype, length):
-    """PUT to a presigned URL. Returns the response ETag."""
+def put_bytes(url, body, ctype, length, tries=3):
+    """PUT to a presigned URL. Returns the response ETag. A connection that breaks gets this many tries."""
     for attempt in range(3):
-        if hasattr(body, "seek"):
-            body.seek(0)
+        body.seek(0)
         req = urllib.request.Request(url, data=body, method="PUT", headers={
             "Content-Type": ctype,
             "Content-Length": str(length),
         })
         try:
-            with opener.open(req, timeout=300) as res:
+            with opener.open(req, timeout=timeout_for(length)) as res:
                 res.read()
                 return res.headers.get("ETag", "")
         except urllib.error.HTTPError as e:
-            detail = e.read().decode("utf-8", "replace")[:300]
-            if e.code >= 500 and attempt < 2:
+            detail = refusal(e).decode("utf-8", "replace")[:300]
+            busy = e.code >= 500 or e.code in (408, 429)
+            if busy and attempt < 2:
                 time.sleep(1 + attempt)
                 continue
-            raise PublishError("upload rejected (HTTP %s): %s" % (e.code, detail)) from None
+            raise (BrokeOff if busy else PublishError)("upload rejected (HTTP %s): %s" % (e.code, detail)) from None
         except (OSError, http.client.HTTPException) as e:
-            if attempt < 2:
+            if attempt < tries - 1:
                 time.sleep(1 + attempt)
                 continue
-            raise PublishError("upload failed: %s" % getattr(e, "reason", e)) from None
+            raise BrokeOff("upload failed: %s" % getattr(e, "reason", e)) from None
     raise PublishError("upload failed")
+
+
+def in_batches(files, most):
+    """Split files into requests of most bytes, or return None if one of them is bigger."""
+    batches, room = [], 0
+    for path, _, size in files:
+        if size > most:
+            return None
+        if not batches or size > room or len(batches[-1]) == RELAY_FILES:
+            batches.append([])
+            room = most
+        batches[-1].append((path, size))
+        room -= size
+    return batches
+
+
+def relay(client, slug, version_id, batches, claim_token):
+    """Send files of a version to the API, which stores them."""
+    log("the storage host can't be reached from here; sending the files to %s instead" % client.base)
+    for number, batch in enumerate(batches, start=1):
+        status, res = client.call("POST", "/v1/publish?slug=%s&version=%s&more=1" % (slug, version_id), Form(batch), claim_token,
+                                  {"X-Beacon-Client": CLIENT.replace("/", "-relay/")}, retries=3)
+        if status != 200:
+            raise PublishError("upload failed: %s" % error_text(status, res))
+        log("  sent %d/%d" % (number, len(batches)))
 
 
 def upload(client, slug, version_id, pending, local, claim_token):
     """Upload pending files. Returns the paths the server gave no URL for."""
-    missing_url = []
-    for up in pending:
-        path = up.get("path", "")
+    paths = [up.get("path", "") for up in pending]
+    for path in paths:
         if path not in local:
             raise PublishError("server asked for an unknown file: %r" % path)
+    most = RELAY_BYTES_WITH_KEY if client.api_key else RELAY_BYTES
+    # Before anything has landed, the first upload that breaks is enough to go around the storage host.
+    missing_url, around = [], in_batches([local[path] for path in paths], most)
+    for i, up in enumerate(pending):
+        path = paths[i]
         local_path, ctype, size = local[path]
         if up.get("uploadMethod") == "multipart":
             part_urls = up.get("partUrls") or []
@@ -406,7 +500,7 @@ def upload(client, slug, version_id, pending, local, claim_token):
             with open(local_path, "rb") as f:
                 for number, part_url in enumerate(part_urls, start=1):
                     chunk = f.read(part_size)
-                    etag = put_bytes(part_url, chunk, ctype, len(chunk))
+                    etag = put_bytes(part_url, io.BytesIO(chunk), ctype, len(chunk))
                     parts.append({"partNumber": number, "etag": etag})
                     log("  %s: part %d/%d" % (path, number, len(part_urls)))
             status, res = client.call(
@@ -419,11 +513,16 @@ def upload(client, slug, version_id, pending, local, claim_token):
         if not url:
             missing_url.append(path)
             continue
-        if size == 0:
-            put_bytes(url, b"", ctype, 0)
-        else:
+        try:
             with open(local_path, "rb") as f:
-                put_bytes(url, f, ctype, size)
+                put_bytes(url, f, ctype, size, tries=1 if around else 3)
+            around = None
+        except BrokeOff:
+            around = in_batches([local[path] for path in paths[i:]], most)
+            if not around:
+                raise
+            relay(client, slug, version_id, around, claim_token)
+            break
     return missing_url
 
 

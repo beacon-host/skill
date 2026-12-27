@@ -109,7 +109,7 @@ beacon deploy --pretty
 Everything this plugin sends goes to beacon.host or its file storage:
 
 - API calls, including the MCP server at `https://beacon.host/mcp`, go to `https://beacon.host`.
-- File contents are uploaded straight to Cloudflare R2 (`*.r2.cloudflarestorage.com`) through presigned URLs that the beacon.host API returns.
+- File contents are uploaded straight to Cloudflare R2 (`*.r2.cloudflarestorage.com`) through presigned URLs that the beacon.host API returns, or to `https://beacon.host` from a network that doesn't reach R2.
 - Signing in sends your email address to beacon.host, which emails you a 6-digit code.
 - `scripts/publish.py` reads an API key from `BEACON_API_KEY` or `~/.config/beacon/config.json` and sends it only to the beacon.host API (or to the URL you set in `BEACON_API_URL`).
 

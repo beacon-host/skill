@@ -15,7 +15,7 @@ description: >
   no expiry. For APIs, webhooks, crons and databases use beacon-workers.
 metadata:
   homepage: https://beacon.host
-  version: "4.4.0"
+  version: "4.5.0"
 ---
 
 # Publish a website or file with beacon.host
@@ -76,7 +76,7 @@ Their email or the claim link is all it takes. To publish straight into a free a
 
 Files under 250 MB each, in three calls. Bigger files need an account and the `beacon` CLI: https://beacon.host/docs
 1. `POST /v1/sites` with `{"files":[{"path":"index.html","size":1234,"contentType":"text/html; charset=utf-8","hash":"sha256:<hex>"}]}`, every file listed. (Update: `POST /v1/sites/<slug>/versions`.)
-2. `PUT` each file in `uploads.pending` to its `uploadUrl`, with the same `Content-Type`.
+2. `PUT` each file in `uploads.pending` to its `uploadUrl`, with the same `Content-Type`. Can't reach it from your network? Send the files to `/v1/publish?slug=<slug>&version=<version.id>&more=1` instead, up to 20 MB a request, with `X-Claim-Token` and `-F file=@...`.
 3. A page with a password gets it now, before it's live: `PUT /v1/sites/<slug>/password`. Then `POST` the answer's `version.finalizeUrl` with `X-Claim-Token`, or `version.finalizeExpiryUrl` with `{"expiresAt":"<RFC 3339>"}`. Now it's live.
 
 ## When it fails
