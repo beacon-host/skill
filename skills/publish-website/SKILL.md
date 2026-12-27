@@ -15,7 +15,7 @@ description: >
   no expiry. For APIs, webhooks, crons and databases use beacon-workers.
 metadata:
   homepage: https://beacon.host
-  version: "4.3.2"
+  version: "4.4.0"
 ---
 
 # Publish a website or file with beacon.host
@@ -38,6 +38,7 @@ Good to know, on any publish:
 - `-F slug=my-site` picks the address: `my-site.beacon.host`.
 - `--form-string username=guest --form-string 'password=...'` puts the page behind a login. Give the user both, and tell them to send the password separately from the link.
 - One request takes 20 MB, or 50 MB with an API key. Bigger: see "Big sites" below.
+- `-F linkPicture=true` shows a picture of the page beside its link in chats. Use it for things made to be passed around (a game, a quiz, an invitation), never for anything personal, and tell the user.
 - `-F expires=2h` (`90m`, `7d`, RFC 3339) deletes it sooner. Without an account a page lasts 24 hours at most.
 
 ## Tell the user
