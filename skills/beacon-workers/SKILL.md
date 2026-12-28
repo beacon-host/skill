@@ -14,7 +14,7 @@ description: >
   publish-website.
 metadata:
   homepage: https://beacon.host/workers
-  version: "1.2.0"
+  version: "1.2.1"
 ---
 
 # Deploy an API or backend with beacon.host
@@ -85,7 +85,7 @@ Read the raw body with `await request.text()`, check the sender's HMAC signature
 
 Every account has a free D1 SQL database for its workers. Put `"d1": {"DB": {}}` in `.beacon/config.json`, add numbered SQL files in `migrations/`, and run `beacon deploy`. The code queries `env.DB`. Plain-text settings go under `vars`.
 
-A database belongs to one worker, and a second one on Free gets `409 storage_quota_exceeded`: tell the user Beacon Plus has 5, $4 a month (your first month is $1): https://beacon.host/pricing. Only they can subscribe (`beacon upgrade` prints the link); never open or pay a checkout yourself.
+A database belongs to one worker, and a second one on Free gets `409 storage_quota_exceeded`: tell the user Beacon Plus has 5, $4 a month (your first month is $1): https://beacon.host/pricing. After a yes, give them the link `beacon upgrade` prints, or pay it from a wallet they gave you (https://beacon.host/docs#agent-checkout).
 
 A code rollback doesn't undo a migration. Before you delete a database, ask the user and check its jurisdiction: EU databases and `--erase` deletes get no final export. Reference, REST included: https://beacon.host/docs#worker-storage
 
