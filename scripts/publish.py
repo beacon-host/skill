@@ -61,7 +61,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-VERSION = "2.1.0"
+VERSION = "2.1.1"
 PROGRAM = "publish.py"  # the PyPI package sets its own name and version
 CLIENT = "publish.py/" + VERSION
 DEFAULT_API_URL = "https://beacon.host"
@@ -824,7 +824,7 @@ def main(argv=None):
     parser.add_argument("--expires", default=None, metavar="WHEN",
                         help="delete the site at this time: 90m, 2h, 7d or RFC 3339 (max 24h without an API key)")
     parser.add_argument("--password", default=None, help="ask visitors for this password")
-    parser.add_argument("--username", default="guest", help="the username that goes with it (default: guest)")
+    parser.add_argument("--username", default="guest", help="only for programs that open the page (default: guest)")
     parser.add_argument("--anonymous", action="store_true", help="ignore any API key and publish a 24-hour anonymous site")
     parser.add_argument("--new", action="store_true", help="publish a new site instead of updating the saved one")
     parser.add_argument("--no-save", action="store_true", help="don't read or write ./.beacon/publish.json")
@@ -859,7 +859,7 @@ def main(argv=None):
         log("note: " + note)
     log("Published %d file(s) to %s" % (out["files"], out["url"]))
     if out.get("username"):
-        log('Visitors sign in as "%s" with the password you chose' % out["username"])
+        log("Visitors type the password you chose. Send it separately from the link.")
     if out.get("anonymous"):
         log("Anonymous site: it expires %s. To keep it, open the claimUrl and sign in." % out.get("expiresAt"))
     elif out.get("expiresAt"):
