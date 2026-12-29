@@ -14,7 +14,7 @@ description: >
   publish-website.
 metadata:
   homepage: https://beacon.host/workers
-  version: "1.2.1"
+  version: "1.2.2"
 ---
 
 # Deploy an API or backend with beacon.host
@@ -26,7 +26,7 @@ Paths below are on `https://beacon.host`. JSON bodies need `Content-Type: applic
 ## Sign in once
 
 1. Look for a key in `~/.config/beacon/config.json` (`{"apiKey":"chk_..."}`) or `BEACON_API_KEY`. Found one? Skip the rest.
-2. `POST /v1/auth/send-otp` with `{"email":"..."}`, then ask the user for the 6-digit code they get.
+2. `POST /v1/auth/send-otp` with `{"email":"..."}`, the user's own address, then ask them for the 6-digit code they get.
 3. `POST /v1/auth/verify-otp` with `{"email":"...","code":"..."}` returns `apiKey`. Save it in that file, readable only by the user. Don't show it in the chat.
 
 Send it as `Authorization: Bearer chk_...`.
