@@ -61,7 +61,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-VERSION = "2.1.1"
+VERSION = "2.1.2"
 PROGRAM = "publish.py"  # the PyPI package sets its own name and version
 CLIENT = "publish.py/" + VERSION
 DEFAULT_API_URL = "https://beacon.host"
@@ -785,9 +785,8 @@ def publish(args):
     if claim_token:
         out["claimUrl"] = res.get("claimUrl") or "%s/claim/%s#%s" % (base, slug, claim_token)
         out["claimToken"] = claim_token
-        tell = fin.get("tellTheUser")
-        if tell:
-            out["tellTheUser"] = tell
+    if fin.get("tellTheUser"):
+        out["tellTheUser"] = fin["tellTheUser"]
     if missing_url:
         out["notUploaded"] = missing_url
     if skipped:
